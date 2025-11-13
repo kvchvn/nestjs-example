@@ -6,9 +6,11 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { CatsService } from './cats.service';
 import { CreateCatDto } from './dto/create-cat.dto';
+import { PaginationQueryDto } from './dto/pagination-query.dto';
 import { UpdateCatDto } from './dto/update-cat.dto';
 
 @Controller('cats')
@@ -21,22 +23,32 @@ export class CatsController {
   }
 
   @Get()
-  findAll() {
-    return this.catsService.findAll();
+  findAll(@Query() paginationQuery: PaginationQueryDto) {
+    return this.catsService.findAll(paginationQuery);
+  }
+
+  @Get('actions')
+  findAllActions() {
+    return this.catsService.findAllActions();
+  }
+
+  @Post(':id/touch')
+  touchCat(@Param('id') id: number) {
+    return this.catsService.touchCat(id);
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id') id: number) {
     return this.catsService.findOne(id);
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() updateCatDto: UpdateCatDto) {
+  update(@Param('id') id: number, @Body() updateCatDto: UpdateCatDto) {
     return this.catsService.update(id, updateCatDto);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
+  remove(@Param('id') id: number) {
     return this.catsService.remove(id);
   }
 }

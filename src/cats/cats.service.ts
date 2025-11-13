@@ -1,37 +1,55 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Connection, Repository } from 'typeorm';
 import { CreateCatDto } from './dto/create-cat.dto';
+import { PaginationQueryDto } from './dto/pagination-query.dto';
 import { UpdateCatDto } from './dto/update-cat.dto';
+import { Action } from './entities/action.entity';
 import { Cat } from './entities/cat.entity';
+import { Event } from './entities/event.entity';
 
 @Injectable()
 export class CatsService {
-  private cats: Cat[] = [
-    {
-      id: '0',
-      name: 'Willy',
-      age: 3,
-      schedule: ['eat', 'sleep', 'play'],
-    },
-  ];
+  constructor(
+    @InjectRepository(Cat)
+    private readonly catRepository: Repository<Cat>,
+    @InjectRepository(Action)
+    private readonly actionRepository: Repository<Action>,
+    private readonly connection: Connection,
+  ) {}
 
-  create(createCatDto: CreateCatDto) {
-    const id = String(Math.round(Math.random() * 1000));
-    const cat: Cat = {
-      id,
+  async create(createCatDto: CreateCatDto) {
+    const actions = await Promise.all(
+      createCatDto.schedule.map(
+        async (action) => await this.preloadActionByName(action),
+      ),
+    );
+
+    const cat = this.catRepository.create({
       ...createCatDto,
-    };
-
-    this.cats.push(cat);
-
-    return cat;
+      schedule: actions,
+    });
+    return await this.catRepository.save(cat);
   }
 
-  findAll() {
-    return this.cats;
+  async findAll(paginationQuery: PaginationQueryDto) {
+    const { limit, offset } = paginationQuery;
+    return await this.catRepository.find({
+      relations: ['schedule'],
+      take: limit,
+      skip: offset,
+    });
   }
 
-  findOne(id: string) {
-    const cat = this.cats.find((c) => c.id === id);
+  async findAllActions() {
+    return await this.actionRepository.find();
+  }
+
+  async findOne(id: number) {
+    const cat = await this.catRepository.findOne({
+      where: { id },
+      relations: ['schedule'],
+    });
 
     if (!cat) {
       throw new NotFoundException(`Cat #${id} doesn't exist`);
@@ -40,22 +58,72 @@ export class CatsService {
     return cat;
   }
 
-  update(id: string, updateCatDto: UpdateCatDto) {
-    const catIndex = this.cats.findIndex((c) => c.id === id);
+  async update(id: number, updateCatDto: UpdateCatDto) {
+    const actions =
+      updateCatDto.schedule &&
+      (await Promise.all(
+        updateCatDto.schedule.map(
+          async (action) => await this.preloadActionByName(action),
+        ),
+      ));
 
-    if (catIndex === -1) {
+    const cat = await this.catRepository.preload({
+      id,
+      ...updateCatDto,
+      schedule: actions,
+    });
+
+    if (!cat) {
       throw new NotFoundException(`Cat #${id} doesn't exist`);
     }
 
-    const cat = this.cats[catIndex];
-    this.cats[catIndex] = { ...cat, ...updateCatDto };
-
-    return this.cats[catIndex];
+    return await this.catRepository.save(cat);
   }
 
-  remove(id: string) {
-    this.cats = this.cats.filter((c) => c.id !== id);
+  async remove(id: number) {
+    const cat = await this.findOne(id);
 
-    return null;
+    return await this.catRepository.remove(cat);
+  }
+
+  private async preloadActionByName(name: string) {
+    const existingAction = await this.actionRepository.findOne({
+      where: { name },
+    });
+
+    if (existingAction) {
+      return existingAction;
+    }
+
+    return this.actionRepository.create({ name });
+  }
+
+  async touchCat(id: number) {
+    const cat = await this.findOne(id);
+
+    const queryRunner = this.connection.createQueryRunner();
+
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      cat.touchesByPeople++;
+
+      const touchEvent = new Event();
+      touchEvent.name = 'touch_cat';
+      touchEvent.type = 'cat';
+      touchEvent.payload = { catId: cat.id };
+
+      await queryRunner.manager.save(cat);
+      await queryRunner.manager.save(touchEvent);
+
+      await queryRunner.commitTransaction();
+    } catch {
+      await queryRunner.rollbackTransaction();
+    } finally {
+      await queryRunner.release();
+
+      return cat;
+    }
   }
 }
